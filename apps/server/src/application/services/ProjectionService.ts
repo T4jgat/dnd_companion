@@ -168,6 +168,7 @@ export class ProjectionService {
             equippable: it.template.equippable,
             effect: it.template.effect,
             ownerCharacterId: it.ownerCharacterId,
+            ownerCharacterName: char.name,
           });
         }
       }

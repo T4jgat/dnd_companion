@@ -102,7 +102,7 @@ export const CharacterCard: React.FC<CharacterCardProps> = ({ character }) => {
         style={{ display: 'flex', gap: '6px', marginTop: '10px', paddingTop: '8px', borderTop: '1px solid rgba(255, 255, 255, 0.06)' }}
         onClick={(e) => e.stopPropagation()}
       >
-        <button
+        {(isGm || isOwner) && <button
           className="btn btn-secondary"
           onClick={() => openActionModal({ actorId: character.id, actionType: 'ATTACK' })}
           title="Сделать бросок"
@@ -110,7 +110,7 @@ export const CharacterCard: React.FC<CharacterCardProps> = ({ character }) => {
         >
           <Sparkles size={12} />
           <span>Бросок</span>
-        </button>
+        </button>}
 
         {isGm && (
           <>

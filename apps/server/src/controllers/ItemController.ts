@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { InventoryService, ConflictError } from '../application/services/InventoryService.js';
+import { InventoryService, ConflictError, ItemUseError } from '../application/services/InventoryService.js';
 import { IGameRepository } from '../domain/repositories/IRepositories.js';
 import { SocketGateway } from '../gateways/SocketGateway.js';
 import { requireAuth, requireGm } from '../middleware/auth.js';
@@ -190,28 +190,47 @@ export function createItemRouter(
         await transaction.lockSession(sessionId);
         const session = await transaction.getSession(sessionId);
         if (!session) throw new Error('Сессия не найдена');
+        permissionService.assertSessionActiveForPlayer(session, req.user!.role);
         const existing = await transaction.getActionByCommandId(sessionId, clientCommandId);
         if (existing) return { idempotent: true, result: existing.result };
-        const template = await transaction.getItemTemplate(instance.templateId);
-        await permissionService.assertTargetAllowed(
-          session,
-          targetEntityId,
-          instance.ownerCharacterId,
-          template?.effect.effectType === 'DAMAGE' ? 'DAMAGE' : 'HEAL',
-          req.user!.playerId,
-          req.user!.role,
+
+        // Always re-read and validate the instance/template inside the transaction.
+        // This keeps every rejection before the conditional consume operation.
+        const inventory = new InventoryService(transaction);
+        const prepared = await inventory.prepareItemUse(instanceId);
+        await new PermissionService(transaction).assertItemOwnership(
+          prepared.instance.id,
+          req.user!.characterId ?? '',
+          req.user!.role
         );
-        const used = await new InventoryService(transaction).useItem(instanceId, req.user!.playerName, sessionId, targetEntityId);
+        const targetId = targetEntityId ?? ((prepared.intent === 'HEAL' || prepared.intent === 'BUFF')
+          ? prepared.instance.ownerCharacterId
+          : undefined);
+        if (prepared.intent === 'DAMAGE' && !targetId) {
+          throw new ItemUseError('Для предмета с уроном необходимо выбрать цель', 'ITEM_TARGET_REQUIRED', 422);
+        }
+        const txPermission = new PermissionService(transaction);
+        const target = prepared.intent === 'NONE'
+          ? { kind: 'NONE' as const }
+          : await txPermission.resolveTarget(session, targetId);
+        await txPermission.assertTargetAllowed(
+          session,
+          target,
+          prepared.intent,
+          req.user!.role,
+          req.user!.playerId
+        );
+        const used = await inventory.usePreparedItem(prepared, req.user!.playerName, sessionId, target);
         const newVersion = await transaction.advanceStateVersion(sessionId);
         const action = await transaction.createAction({
           sessionId,
           clientCommandId,
           actorEntityId: instance.ownerCharacterId,
           actionType: 'USE_ITEM',
-          targetEntityId,
+          targetEntityId: targetId,
           result: used.changeSet,
         });
-        await transaction.createEvent({
+        const event = await transaction.createEvent({
           sessionId,
           gameActionId: action.id,
           authorName: req.user!.playerName,
@@ -222,7 +241,10 @@ export function createItemRouter(
           reversible: true,
           stateVersion: newVersion,
         });
-        return { success: true, description: used.description, changeSet: used.changeSet, stateVersion: newVersion };
+        return {
+          success: true, actionId: action.id, eventId: event.id, stateVersion: newVersion,
+          description: used.description, ...used.changeSet,
+        };
       });
       await socketGateway.broadcastStateUpdate(sessionId);
       res.json(response);
@@ -233,6 +255,10 @@ export function createItemRouter(
           code: err.code,
           message: err.message,
         });
+        return;
+      }
+      if (err instanceof ItemUseError) {
+        res.status(err.status).json({ code: err.code, message: err.message });
         return;
       }
       const msg = err instanceof Error ? err.message : 'Ошибка использования предмета';

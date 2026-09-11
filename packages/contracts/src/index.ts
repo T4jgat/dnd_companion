@@ -310,6 +310,8 @@ export interface ItemInstanceProjection {
     flatAmount: number;
   };
   ownerCharacterId: string;
+  /** Present only in the GM inventory projection. */
+  ownerCharacterName?: string;
 }
 
 export interface GameEventItem {

@@ -8,7 +8,8 @@ interface EnemyCardProps {
 }
 
 export const EnemyCard: React.FC<EnemyCardProps> = ({ enemy }) => {
-  const { selectedEntity, setSelectedEntity, openActionModal } = useGame();
+  const { state, selectedEntity, setSelectedEntity, openActionModal } = useGame();
+  const isGm = state?.currentUser.role === 'GM';
   const isSelected = selectedEntity?.id === enemy.id;
 
   const hpPercent = enemy.hpPercent ?? 100;
@@ -107,7 +108,7 @@ export const EnemyCard: React.FC<EnemyCardProps> = ({ enemy }) => {
           <Flame size={12} />
           <span>Урон</span>
         </button>
-        <button
+        {isGm && <button
           className="btn btn-success"
           onClick={() => openActionModal({ targetId: enemy.id, actionType: 'HEAL' })}
           title="Лечение"
@@ -115,7 +116,7 @@ export const EnemyCard: React.FC<EnemyCardProps> = ({ enemy }) => {
         >
           <Heart size={12} />
           <span>+HP</span>
-        </button>
+        </button>}
       </div>
     </div>
   );

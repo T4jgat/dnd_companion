@@ -1,11 +1,47 @@
 import { IGameRepository, ItemInstanceModel } from '../../domain/repositories/IRepositories.js';
 import { DiceService } from '../../domain/DiceService.js';
+import { EffectIntent, ResolvedTarget } from './PermissionService.js';
 
 export class ConflictError extends Error {
   constructor(message: string, public code: string = 'CONFLICT') {
     super(message);
     this.name = 'ConflictError';
   }
+}
+
+export class ItemUseError extends Error {
+  constructor(message: string, public code: string, public status: 404 | 409 | 422 = 422) {
+    super(message);
+    this.name = 'ItemUseError';
+  }
+}
+
+export interface PreparedItemUse {
+  instance: ItemInstanceModel;
+  template: { id: string; name: string; effect: unknown };
+  intent: Exclude<EffectIntent, 'ATTACK'>;
+  flatAmount: number;
+  amountDice?: string;
+}
+
+function normalizeEffect(effect: unknown): Pick<PreparedItemUse, 'intent' | 'flatAmount' | 'amountDice'> {
+  if (!effect || typeof effect !== 'object') {
+    throw new ItemUseError('Эффект шаблона предмета повреждён', 'ITEM_TEMPLATE_INVALID', 409);
+  }
+  const value = effect as Record<string, unknown>;
+  const intent = value.effectType;
+  if (intent !== 'HEAL' && intent !== 'DAMAGE' && intent !== 'BUFF' && intent !== 'NONE') {
+    throw new ItemUseError('Тип эффекта шаблона предмета некорректен', 'ITEM_TEMPLATE_INVALID', 409);
+  }
+  const flatAmount = value.flatAmount ?? 0;
+  if (typeof flatAmount !== 'number' || !Number.isFinite(flatAmount) || flatAmount < 0 || !Number.isInteger(flatAmount)) {
+    throw new ItemUseError('Числовое значение эффекта предмета некорректно', 'ITEM_TEMPLATE_INVALID', 409);
+  }
+  const amountDice = value.amountDice;
+  if (amountDice !== undefined && (typeof amountDice !== 'string' || !/^(?:\d+|\d+d[1-9]\d*(?:[+-]\d+)?)$/i.test(amountDice.trim()))) {
+    throw new ItemUseError('Формула эффекта предмета некорректна', 'ITEM_TEMPLATE_INVALID', 409);
+  }
+  return { intent, flatAmount, amountDice: amountDice as string | undefined };
 }
 
 export class InventoryService {
@@ -62,29 +98,33 @@ export class InventoryService {
     return { instance, description, inverseSet };
   }
 
-  async useItem(
-    instanceId: string,
+  async prepareItemUse(instanceId: string): Promise<PreparedItemUse> {
+    const instance = await this.repo.getItemInstance(instanceId);
+    if (!instance) throw new ItemUseError('Экземпляр предмета не найден', 'ITEM_NOT_FOUND', 404);
+    if (instance.status !== 'ACTIVE' || instance.quantity <= 0) {
+      throw new ConflictError('Предмет уже израсходован другим действием', 'ITEM_ALREADY_CONSUMED');
+    }
+    const template = await this.repo.getItemTemplate(instance.templateId);
+    if (!template) throw new ItemUseError('Шаблон предмета не найден', 'ITEM_TEMPLATE_NOT_FOUND', 404);
+    if (template.status !== 'ACTIVE' || !template.consumable) {
+      throw new ItemUseError('Этот предмет нельзя расходовать', 'ITEM_TARGET_NOT_ALLOWED', 422);
+    }
+    return { instance, template, ...normalizeEffect(template.effect) };
+  }
+
+  async usePreparedItem(
+    prepared: PreparedItemUse,
     authorName: string,
     sessionId: string,
-    targetEntityId?: string
+    target: ResolvedTarget
   ): Promise<{
     description: string;
     changeSet: Record<string, unknown>;
     inverseSet: Record<string, unknown>;
   }> {
-    const beforeConsume = await this.repo.getItemInstance(instanceId);
-    if (!beforeConsume) throw new Error('Экземпляр предмета не найден');
-    if (beforeConsume.status !== 'ACTIVE') {
-      throw new ConflictError('Предмет уже израсходован другим действием', 'ITEM_ALREADY_CONSUMED');
-    }
-    const template = await this.repo.getItemTemplate(beforeConsume.templateId);
-    if (!template) throw new Error('Шаблон предмета не найден');
-    if (template.status !== 'ACTIVE' || !template.consumable) {
-      throw new Error('Этот предмет нельзя расходовать');
-    }
-
-    // Atomic consume check (AC-07)
-    const consumeRes = await this.repo.consumeItemAtomic(instanceId);
+    const rolledAmount = prepared.amountDice ? DiceService.evaluateDiceString(prepared.amountDice) : 0;
+    const amount = prepared.flatAmount + rolledAmount;
+    const consumeRes = await this.repo.consumeItemAtomic(prepared.instance.id);
     if (!consumeRes.success) {
       if (consumeRes.error === 'ITEM_ALREADY_CONSUMED') {
         throw new ConflictError('Предмет уже израсходован другим действием', 'ITEM_ALREADY_CONSUMED');
@@ -93,65 +133,72 @@ export class InventoryService {
     }
 
     const instance = consumeRes.instance!;
-    const targetChar = targetEntityId
-      ? await this.repo.getCharacter(targetEntityId)
-      : await this.repo.getCharacter(instance.ownerCharacterId);
-    const targetEnemy = targetEntityId && !targetChar ? await this.repo.getEncounterEntity(targetEntityId) : null;
 
     let effectText = '';
     const inverseEffects: Record<string, unknown> = {};
+    let hpDelta = 0;
+    let targetType: 'CHARACTER' | 'ENCOUNTER_ENTITY' | 'NONE' = 'NONE';
+    let targetId: string | undefined;
 
-    // 2. Apply item effect if any
-    if (template.effect && template.effect.effectType === 'HEAL' && targetChar) {
+    if (prepared.intent === 'HEAL' && target.kind === 'CHARACTER') {
+      const targetChar = target.entity;
       const prevHp = targetChar.currentHp;
-      let healAmount = template.effect.flatAmount || 0;
-      if (template.effect.amountDice) {
-        healAmount += DiceService.evaluateDiceString(template.effect.amountDice);
-      }
-      const newHp = Math.min(targetChar.maxHp, prevHp + healAmount);
-      await this.repo.updateCharacter(targetChar.id, { currentHp: newHp });
+      const newHp = Math.min(targetChar.maxHp, prevHp + amount);
+      const newStatus = targetChar.status === 'UNCONSCIOUS' && newHp > 0 ? 'ACTIVE' : targetChar.status;
+      await this.repo.updateCharacter(targetChar.id, { currentHp: newHp, status: newStatus });
 
-      effectText = ` (восстановлено +${healAmount} HP: ${prevHp} -> ${newHp})`;
-      inverseEffects.characterId = targetChar.id;
-      inverseEffects.previousHp = prevHp;
-    } else if (template.effect && template.effect.effectType === 'DAMAGE' && (targetChar || targetEnemy)) {
-      let damageAmount = template.effect.flatAmount || 0;
-      if (template.effect.amountDice) damageAmount += DiceService.evaluateDiceString(template.effect.amountDice);
-      if (targetChar) {
+      hpDelta = newHp - prevHp;
+      targetType = 'CHARACTER'; targetId = targetChar.id;
+      effectText = ` (восстановлено +${hpDelta} HP: ${prevHp} -> ${newHp})`;
+      inverseEffects.targetType = targetType; inverseEffects.targetId = targetId;
+      inverseEffects.currentHp = prevHp; inverseEffects.status = targetChar.status;
+    } else if (prepared.intent === 'DAMAGE' && target.kind !== 'NONE') {
+      if (target.kind === 'CHARACTER') {
+        const targetChar = target.entity;
         const prevHp = targetChar.currentHp;
-        const newHp = Math.max(0, prevHp - damageAmount);
+        const newHp = Math.max(0, prevHp - amount);
         await this.repo.updateCharacter(targetChar.id, {
           currentHp: newHp,
           status: newHp === 0 ? 'UNCONSCIOUS' : targetChar.status,
         });
-        effectText = ` (нанесено ${damageAmount} урона)`;
-        inverseEffects.targetType = 'CHARACTER';
+        hpDelta = newHp - prevHp; targetType = 'CHARACTER'; targetId = targetChar.id;
+        effectText = ` (нанесено ${-hpDelta} урона)`;
+        inverseEffects.targetType = targetType;
         inverseEffects.targetId = targetChar.id;
         inverseEffects.currentHp = prevHp;
         inverseEffects.status = targetChar.status;
-      } else if (targetEnemy) {
+      } else {
+        const targetEnemy = target.entity;
         const prevHp = targetEnemy.currentHp;
-        const newHp = Math.max(0, prevHp - damageAmount);
+        const newHp = Math.max(0, prevHp - amount);
         await this.repo.updateEncounterEntity(targetEnemy.id, {
           currentHp: newHp,
           status: newHp === 0 ? 'DEFEATED' : targetEnemy.status,
         });
-        effectText = ` (нанесено ${damageAmount} урона)`;
-        inverseEffects.targetType = 'ENCOUNTER_ENTITY';
+        hpDelta = newHp - prevHp; targetType = 'ENCOUNTER_ENTITY'; targetId = targetEnemy.id;
+        effectText = ` (нанесено ${-hpDelta} урона)`;
+        inverseEffects.targetType = targetType;
         inverseEffects.targetId = targetEnemy.id;
         inverseEffects.currentHp = prevHp;
         inverseEffects.status = targetEnemy.status;
       }
-    } else if (!['NONE', 'BUFF'].includes(template.effect.effectType)) {
-      throw new Error('Для эффекта предмета требуется допустимая цель');
+    } else if (prepared.intent === 'BUFF') {
+      if (target.kind !== 'NONE') { targetType = target.kind; targetId = target.entity.id; }
+      effectText = ' (эффект усиления применён)';
+    } else if (prepared.intent === 'DAMAGE' || prepared.intent === 'HEAL') {
+      throw new ItemUseError('Для эффекта предмета требуется допустимая цель', 'ITEM_TARGET_NOT_ALLOWED', 422);
     }
 
-    const description = `${authorName} использовал [${template.name}]${effectText}`;
+    const description = `${authorName} использовал [${prepared.template.name}]${effectText}`;
 
     const changeSet = {
       instanceId: instance.id,
       remainingQuantity: instance.quantity,
       status: instance.status,
+      effectType: prepared.intent,
+      targetType,
+      targetId,
+      hpDelta,
     };
 
     const inverseSet = {

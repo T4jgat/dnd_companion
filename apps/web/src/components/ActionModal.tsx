@@ -24,7 +24,12 @@ export const ActionModal: React.FC = () => {
 
       setActorId(defaultActor);
       setActionType(actionDraft.actionType || 'ATTACK');
-      setTargetId(actionDraft.targetId || '');
+      const isPlayer = state.currentUser.role === 'PLAYER';
+      const draftRequiresVisibleEncounter = actionDraft.actionType === 'DAMAGE' || actionDraft.actionType === 'ATTACK';
+      const requestedEncounter = actionDraft.targetId ? state.encounter.find((entity) => entity.id === actionDraft.targetId) : undefined;
+      const validPlayerDraftTarget = !isPlayer || !draftRequiresVisibleEncounter ||
+        Boolean(requestedEncounter && requestedEncounter.status !== 'REMOVED' && requestedEncounter.hpVisibilityMode !== 'HIDDEN');
+      setTargetId(validPlayerDraftTarget ? (actionDraft.targetId || '') : '');
 
       if (actionDraft.actionType === 'DAMAGE' || actionDraft.actionType === 'HEAL') {
         setDieType('D6');
@@ -39,9 +44,25 @@ export const ActionModal: React.FC = () => {
 
   if (!actionModalOpen || !state) return null;
 
+  const isGm = state.currentUser.role === 'GM';
+  const assignedCharacter = state.characters.find((character) => character.id === state.currentUser.characterId);
+  const visibleEncounter = state.encounter.filter((entity) => entity.hpVisibilityMode !== 'HIDDEN' && entity.status !== 'REMOVED');
+  const requiresTarget = actionType === 'DAMAGE' || actionType === 'HEAL';
+  const targets = isGm
+    ? [
+        ...state.characters.map((character) => ({ id: character.id, name: `${character.name} (Hero)` })),
+        ...state.encounter.filter((entity) => entity.status !== 'REMOVED').map((entity) => ({ id: entity.id, name: `${entity.displayName} (${entity.type})` })),
+      ]
+    : actionType === 'HEAL'
+      ? state.characters.map((character) => ({ id: character.id, name: `${character.name} (Hero)` }))
+      : (actionType === 'DAMAGE' || actionType === 'ATTACK')
+        ? visibleEncounter.map((entity) => ({ id: entity.id, name: `${entity.displayName} (${entity.type})` }))
+        : [];
+  const hasValidTarget = targets.some((target) => target.id === targetId);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!actorId) return;
+    if (!actorId || (requiresTarget && !hasValidTarget)) return;
 
     setSubmitting(true);
     try {
@@ -70,14 +91,9 @@ export const ActionModal: React.FC = () => {
     }
   };
 
-  const allPossibleTargets = [
-    ...state.encounter.map((e) => ({ id: e.id, name: `${e.displayName} (${e.type === 'BOSS' ? 'Босс' : 'Враг'})` })),
-    ...state.characters.map((c) => ({ id: c.id, name: `${c.name} (Герой)` })),
-  ];
-
   return (
-    <div className="modal-overlay" onClick={closeActionModal}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+    <div className="modal-overlay" onClick={closeActionModal} role="presentation">
+      <div className="modal-content" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Action">
         {/* Modal Header */}
         <div style={{
           display: 'flex',
@@ -94,6 +110,7 @@ export const ActionModal: React.FC = () => {
           </div>
           <button
             onClick={closeActionModal}
+            aria-label="Close action dialog"
             style={{ background: 'none', border: 'none', color: 'var(--color-text-muted)', cursor: 'pointer' }}
           >
             <X size={20} />
@@ -111,7 +128,7 @@ export const ActionModal: React.FC = () => {
               <button
                 type="button"
                 className={`btn ${actionType === 'ATTACK' ? 'btn-brass' : 'btn-secondary'}`}
-                onClick={() => { setActionType('ATTACK'); setDieType('D20'); }}
+                onClick={() => { setActionType('ATTACK'); setTargetId(''); setDieType('D20'); }}
                 style={{ padding: '8px 4px', fontSize: '0.85rem' }}
               >
                 <Sword size={14} />
@@ -120,7 +137,7 @@ export const ActionModal: React.FC = () => {
               <button
                 type="button"
                 className={`btn ${actionType === 'DAMAGE' ? 'btn-danger' : 'btn-secondary'}`}
-                onClick={() => setActionType('DAMAGE')}
+                onClick={() => { setActionType('DAMAGE'); setTargetId(''); }}
                 style={{ padding: '8px 4px', fontSize: '0.85rem' }}
               >
                 <Flame size={14} />
@@ -129,7 +146,7 @@ export const ActionModal: React.FC = () => {
               <button
                 type="button"
                 className={`btn ${actionType === 'HEAL' ? 'btn-success' : 'btn-secondary'}`}
-                onClick={() => setActionType('HEAL')}
+                onClick={() => { setActionType('HEAL'); setTargetId(''); }}
                 style={{ padding: '8px 4px', fontSize: '0.85rem' }}
               >
                 <Heart size={14} />
@@ -144,7 +161,7 @@ export const ActionModal: React.FC = () => {
               <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--color-text-muted)', marginBottom: '4px' }}>
                 Кто совершает:
               </label>
-              <select
+              {isGm ? <select
                 value={actorId}
                 onChange={(e) => setActorId(e.target.value)}
                 style={{
@@ -164,7 +181,9 @@ export const ActionModal: React.FC = () => {
                     <option key={e.id} value={e.id}>{e.displayName} (Враг)</option>
                   ))
                 )}
-              </select>
+              </select> : <div aria-label="Your assigned character" style={{ padding: '8px', border: '1px solid var(--color-frame-border)', borderRadius: 'var(--radius-sm)' }}>
+                {assignedCharacter?.name ?? 'No assigned character'}
+              </div>}
             </div>
 
             <div>
@@ -184,10 +203,11 @@ export const ActionModal: React.FC = () => {
                 }}
               >
                 <option value="">-- Выберите цель --</option>
-                {allPossibleTargets.map((t) => (
+                {targets.map((t) => (
                   <option key={t.id} value={t.id}>{t.name}</option>
                 ))}
               </select>
+              {requiresTarget && !hasValidTarget && <div role="alert" style={{ color: 'var(--color-damage)', fontSize: '0.75rem', marginTop: '4px' }}>Select a target before submitting.</div>}
             </div>
           </div>
 
@@ -269,7 +289,7 @@ export const ActionModal: React.FC = () => {
           {/* 5. Submit Button */}
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || !actorId || (requiresTarget && !hasValidTarget)}
             className="btn btn-brass"
             style={{ width: '100%', padding: '12px', fontSize: '1rem' }}
           >

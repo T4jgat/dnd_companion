@@ -8,7 +8,8 @@ interface BossCardProps {
 }
 
 export const BossCard: React.FC<BossCardProps> = ({ boss }) => {
-  const { selectedEntity, setSelectedEntity, openActionModal } = useGame();
+  const { state, selectedEntity, setSelectedEntity, openActionModal } = useGame();
+  const isGm = state?.currentUser.role === 'GM';
   const isSelected = selectedEntity?.id === boss.id;
 
   const hpPercent = boss.hpPercent ?? 100;
@@ -88,7 +89,7 @@ export const BossCard: React.FC<BossCardProps> = ({ boss }) => {
               <Flame size={14} />
               <span className="desktop-only">-HP</span>
             </button>
-            <button
+            {isGm && <button
               className="btn btn-success"
               onClick={() => openActionModal({ targetId: boss.id, actionType: 'HEAL' })}
               title="Вылечить"
@@ -96,7 +97,7 @@ export const BossCard: React.FC<BossCardProps> = ({ boss }) => {
             >
               <Heart size={14} />
               <span className="desktop-only">+HP</span>
-            </button>
+            </button>}
           </div>
         </div>
       </div>

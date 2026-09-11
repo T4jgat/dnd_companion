@@ -152,6 +152,7 @@ export class BootstrapService {
       rules: {
         criticals: 'AUTOMATIC',
         allowHealOverMax: false,
+        allowPlayerVsPlayerDamage: false,
       },
       status: 'ACTIVE',
     });

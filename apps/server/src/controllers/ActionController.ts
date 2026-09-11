@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { CombatDomainService } from '../domain/CombatDomainService.js';
-import { RollOutOfRangeError } from '../domain/DiceService.js';
+import { DiceService, RollOutOfRangeError } from '../domain/DiceService.js';
 import { IGameRepository } from '../domain/repositories/IRepositories.js';
 import { SocketGateway } from '../gateways/SocketGateway.js';
 import { ForbiddenError, PermissionService, SessionPausedError } from '../application/services/PermissionService.js';
@@ -29,6 +29,12 @@ export function createActionRouter(
 
       const dto = parsed.data;
 
+      // Reject malformed physical rolls deterministically before target policy.
+      // The domain service repeats this validation inside the transaction.
+      if (dto.roll) {
+        DiceService.validateRoll(dto.roll.dieType, dto.roll.value, dto.roll.customMax);
+      }
+
       permissionService.assertSessionAccess(dto.sessionId, req.user!.sessionId);
       permissionService.assertApproved(req.user!.approvalStatus);
 
@@ -38,19 +44,27 @@ export function createActionRouter(
         if (!session) throw new Error('SESSION_NOT_FOUND');
         permissionService.assertSessionActiveForPlayer(session, req.user!.role);
 
-        if (req.user!.role === 'PLAYER') {
-          if (dto.actionType === 'MANUAL_ADJUSTMENT') {
-            throw new ForbiddenError('Ручная корректировка доступна только мастеру');
-          }
-          await permissionService.assertCharacterOwnership(dto.actorEntityId, req.user!.playerId, req.user!.role);
+        if (req.user!.role === 'PLAYER' && dto.actionType === 'MANUAL_ADJUSTMENT') {
+          throw new ForbiddenError('Ручная корректировка доступна только мастеру');
         }
-        await permissionService.assertTargetAllowed(
+        const txPermission = new PermissionService(transaction);
+        await txPermission.assertActorAllowed(
           session,
-          dto.targetEntityId,
           dto.actorEntityId,
-          dto.actionType,
           req.user!.playerId,
-          req.user!.role
+          req.user!.role,
+          req.user!.characterId
+        );
+        const target = await txPermission.resolveTarget(session, dto.targetEntityId);
+        const targetIntent = dto.actionType === 'ATTACK' || dto.actionType === 'DAMAGE' || dto.actionType === 'HEAL'
+          ? dto.actionType
+          : 'NONE';
+        await txPermission.assertTargetAllowed(
+          session,
+          target,
+          targetIntent,
+          req.user!.role,
+          req.user!.playerId
         );
 
         const existingAction = await transaction.getActionByCommandId(dto.sessionId, dto.clientCommandId);
