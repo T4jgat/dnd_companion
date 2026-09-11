@@ -1,0 +1,24 @@
+{
+  "name": "dnd_companion",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "pnpm --filter \"@dnd/contracts\" build && pnpm --filter \"@dnd/web\" build && pnpm --filter \"@dnd/server\" build",
+    "dev": "pnpm --parallel --filter \"@dnd/contracts\" --filter \"@dnd/server\" --filter \"@dnd/web\" dev",
+    "test": "pnpm --filter \"@dnd/server\" test",
+    "test:coverage": "pnpm --filter \"@dnd/server\" test:coverage",
+    "test:e2e": "pnpm --filter \"@dnd/web\" test:e2e",
+    "start": "pnpm --filter \"@dnd/server\" start",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "eslint . --max-warnings=0",
+    "db:migrate": "pnpm --filter \"@dnd/server\" db:migrate",
+    "db:seed": "pnpm --filter \"@dnd/server\" db:seed"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.10.0",
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.70.0"
+  }
+}

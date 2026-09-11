@@ -1,0 +1,56 @@
+:root {
+  /* Board & Backgrounds */
+  --color-bg-void: #0d0604;
+  --color-bg-wood: #1e110a;
+  --color-bg-wood-light: #2b1a10;
+  --color-surface: #191b20;
+  --color-surface-raised: #23262e;
+  --color-surface-card: rgba(28, 31, 38, 0.88);
+  --color-surface-glass: rgba(20, 22, 28, 0.75);
+
+  /* Brass & Metallic accents */
+  --color-brass: #c99c60;
+  --color-brass-glow: #ecc48b;
+  --color-brass-dark: #846132;
+  --color-frame-border: #4d3a2b;
+
+  /* Parchment & Typography */
+  --color-parchment: #cbb895;
+  --color-parchment-light: #f5eedf;
+  --color-parchment-bg: #e2d2b5;
+  --color-ink: #1e1814;
+  --color-text: #f3f1ec;
+  --color-text-muted: #9fa0a6;
+  --color-text-dim: #6d6e75;
+
+  /* Semantics */
+  --color-health: #10b981;
+  --color-health-bg: #064e3b;
+  --color-health-glow: rgba(16, 185, 129, 0.4);
+  --color-damage: #ef4444;
+  --color-damage-bg: #7f1d1d;
+  --color-damage-glow: rgba(239, 68, 68, 0.4);
+  --color-warning: #f59e0b;
+  --color-focus: #3b82f6;
+  --color-boss-accent: #dc2626;
+
+  /* Typography */
+  --font-display: 'Cinzel', Georgia, 'Times New Roman', serif;
+  --font-ui: 'Source Sans 3', system-ui, -apple-system, sans-serif;
+
+  /* Shapes & Shadows */
+  --radius-sm: 4px;
+  --radius-card: 8px;
+  --radius-panel: 12px;
+  --radius-pill: 9999px;
+
+  --shadow-card: 0 10px 25px rgba(0, 0, 0, 0.6), 0 0 1px rgba(201, 156, 96, 0.3);
+  --shadow-panel: 0 16px 40px rgba(0, 0, 0, 0.75);
+  --shadow-brass: 0 0 12px rgba(201, 156, 96, 0.35);
+  --shadow-glow-red: 0 0 16px rgba(239, 68, 68, 0.4);
+  --shadow-glow-green: 0 0 16px rgba(16, 185, 129, 0.4);
+
+  /* Transitions */
+  --transition-fast: 0.15s ease;
+  --transition-normal: 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}

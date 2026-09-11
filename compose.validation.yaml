@@ -1,0 +1,46 @@
+name: dnd_companion_validation
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: dnd
+      POSTGRES_PASSWORD: dndpass
+      POSTGRES_DB: dnd_companion
+    volumes:
+      - validation_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dnd -d dnd_companion"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "3100:3000"
+    environment:
+      PORT: 3000
+      HOST: 0.0.0.0
+      NODE_ENV: production
+      DATABASE_URL: postgres://dnd:dndpass@postgres:5432/dnd_companion
+      SESSION_SECRET: dnd_companion_validation_secret_min_32_chars
+      UPLOAD_DIR: /app/uploads
+      ALLOWED_ORIGINS: http://localhost:3100
+    volumes:
+      - validation_media_data:/app/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:3000/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 10s
+
+volumes:
+  validation_postgres_data:
+  validation_media_data:
